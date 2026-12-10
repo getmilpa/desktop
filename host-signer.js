@@ -56,12 +56,54 @@ function detachSign (payload, gnupgHome, gpgBinary = 'gpg') {
   })
 }
 
-// Start the host signer on `socketPath`. `approve(authorization)` resolves true to sign, false/throw to refuse — the
-// authorization it is given (operation, arguments, host, issuedAt, nonce, and `canonical`: the exact bytes to be
-// signed) is EXACTLY what gets signed, so what the person sees is what they sign. `gnupgHome` holds the person's
-// private key. Returns the net.Server.
-function serve ({ socketPath, gnupgHome, approve, gpgBinary = 'gpg' }) {
-  try { fs.unlinkSync(socketPath) } catch {}
+// Start the host signer on a Unix socket (Linux default) or loopback TCP with a 256-bit per-launch session token
+// (macOS / Docker Desktop VM, where host Unix sockets return EOPNOTSUPP across VirtioFS — greenhouse decisions/0646).
+// `approve(authorization)` resolves true to sign, false/throw to refuse — the authorization it is given (operation,
+// arguments, host, issuedAt, nonce, and `canonical`: the exact bytes to be signed) is EXACTLY what gets signed, so
+// what the person sees is what they sign. `gnupgHome` holds the person's private key. Returns the net.Server.
+function tokenMatches (provided, expected) {
+  if (typeof provided !== 'string' || typeof expected !== 'string') return false
+  const a = Buffer.from(provided, 'utf8')
+  const b = Buffer.from(expected, 'utf8')
+  return a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b)
+}
+
+function writeEndpointAtomically (endpointPath, descriptor) {
+  const dir = path.dirname(endpointPath)
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const tmp = `${endpointPath}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`
+  fs.writeFileSync(tmp, JSON.stringify(descriptor) + '\n', { mode: 0o600 })
+  try { fs.chmodSync(tmp, 0o600) } catch {}
+  fs.renameSync(tmp, endpointPath)
+}
+
+function serve ({
+  socketPath,
+  endpointPath,
+  transport = 'unix',
+  host = '127.0.0.1',
+  publicHost = 'host.docker.internal',
+  port = 0,
+  token,
+  gnupgHome,
+  approve,
+  gpgBinary = 'gpg'
+}) {
+  if (transport !== 'unix' && transport !== 'tcp') {
+    throw new Error(`Unsupported host-signer transport: ${transport}`)
+  }
+  const isTcp = transport === 'tcp'
+  if (isTcp && host !== '127.0.0.1' && host !== '::1') {
+    throw new Error(`Refusing non-loopback host-signer bind: ${host}`)
+  }
+  const sessionToken = isTcp
+    ? (typeof token === 'string' && /^[a-f0-9]{64}$/i.test(token) ? token : crypto.randomBytes(32).toString('hex'))
+    : null
+
+  if (!isTcp) {
+    try { fs.unlinkSync(socketPath) } catch {}
+  }
+
   const server = net.createServer((conn) => {
     let buf = ''
     let done = false
@@ -78,6 +120,11 @@ function serve ({ socketPath, gnupgHome, approve, gpgBinary = 'gpg' }) {
       let req
       try { req = JSON.parse(buf.slice(0, nl)) } catch { return reply({ version: PROTOCOL_VERSION, ok: false, why: 'the request could not be read' }) }
       if (req.version !== PROTOCOL_VERSION) return reply({ version: PROTOCOL_VERSION, ok: false, why: 'unsupported protocol version' })
+
+      // TCP loopback transport requires the 256-bit per-launch session token BEFORE opening any approval window (0646).
+      if (isTcp && !tokenMatches(req.token, sessionToken)) {
+        return reply({ version: PROTOCOL_VERSION, ok: false, why: 'unauthorized signer request' })
+      }
 
       // The HOST stamps issuedAt (its own clock) and the nonce — never the house's `now` (0611).
       const authorization = {
@@ -101,7 +148,32 @@ function serve ({ socketPath, gnupgHome, approve, gpgBinary = 'gpg' }) {
     })
     conn.on('error', () => reply({ version: PROTOCOL_VERSION, ok: false, why: 'the connection failed' }))
   })
-  server.listen(socketPath)
+
+  if (isTcp) {
+    server.milpaSignerToken = sessionToken
+    server.on('listening', () => {
+      if (!endpointPath) return
+      const addr = server.address()
+      if (addr && typeof addr === 'object' && Number.isInteger(addr.port)) {
+        try {
+          writeEndpointAtomically(endpointPath, {
+            version: PROTOCOL_VERSION,
+            transport: 'tcp',
+            host: publicHost,
+            port: addr.port,
+            token: sessionToken
+          })
+        } catch {}
+      }
+    })
+    server.on('close', () => {
+      if (endpointPath) { try { fs.unlinkSync(endpointPath) } catch {} }
+    })
+    server.listen(port, host)
+  } else {
+    server.listen(socketPath)
+  }
+
   return server
 }
 
