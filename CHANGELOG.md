@@ -5,6 +5,14 @@ All notable changes to Milpa Desktop are documented here. This project adheres t
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-10
+
+### Fixed
+- Host signing (`decisions/0611`) now works across VirtioFS on Docker Desktop for macOS (and other non-Linux hosts): `host-signer.js` binds loopback-only `127.0.0.1:0` with a fresh 256-bit per-launch session token, atomically writes `/run/milpa/sign-endpoint.json` (`0600`) inside the mounted sign directory, unlinks it on `close()`, and verifies `req.token` with `crypto.timingSafeEqual` before invoking `approve()`. Linux remains unchanged on `unix:///run/milpa/sign.sock`. Paired with `milpa/app-runtime >= 0.227.0` (`RemoteOperationSigner` fail-closed descriptor validation, SSRF host allowlist, and `MILPA_KEEP_BACKEND=1` restart rotation) (greenhouse decisions/0646, evidence/1278, evidence/1279). (#29)
+
+### Known limits
+- Physical end-to-end validation covers Linux and Apple Silicon macOS with Docker Desktop (`arm64`/`aarch64`); physical Windows (`win32`) execution remains unmeasured.
+
 ## [0.6.3] - 2026-12-09
 
 ### Security
