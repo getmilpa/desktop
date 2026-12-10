@@ -5,6 +5,19 @@ All notable changes to Milpa Desktop are documented here. This project adheres t
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-09
+
+### Security
+- Linux releases are gated on the packaged AppImage renderer sandbox (`--enable-sandbox`) with a release-time proof check linking the uploaded AppImage digest to the sandbox gate output (greenhouse evidence/1261). (#24)
+- Local backend listeners are confined to loopback (`127.0.0.1`) with strict own-socket attribution, private PID namespace checks, and `no-new-privileges=true` on Linux container launches; incompatible retained backends are refused without silent recreation (greenhouse evidence/1262, evidence/1263). (#25)
+
+### Fixed
+- Upgraded Electron to `45.4.1` (Node `>=22.12.0`) to eliminate the modal parent teardown crash observed in `smoke-key`, and resolved Electron's lazy first-launch binary download cleanly in `run-desktop.sh` and `test/verify.sh` (greenhouse evidence/1263). (#26, #27)
+- Bounded network inspection and localized identity-check failure messages. (#25)
+
+### Known limits
+- The macOS arm64 DMG and ZIP artifacts are built and verified in CI (`macos-latest`), and the published `ghcr.io/getmilpa/framework:dev-frankenphp` image passes multi-arch manifest and Linux container checks; physical Docker Desktop runtime execution on macOS remains unmeasured until run on a Mac host (greenhouse evidence/1263).
+
 ## [0.6.2] - 2026-11-21
 
 ### Fixed
