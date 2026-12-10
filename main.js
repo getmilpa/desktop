@@ -144,7 +144,7 @@ async function startBackend () {
   // signs through the host; the private key never enters it. The socket dir is under userData (stable across runs).
   const signSocketDir = path.join(app.getPath('userData'), 'sign')
   try { fs.mkdirSync(signSocketDir, { recursive: true, mode: 0o700 }) } catch {}
-  const mounts = signWiring.containerSignArgs(signSocketDir)
+  const mounts = signWiring.containerSignArgs(signSocketDir, process.platform)
   // Limit incoming traffic at the server on Linux, at Docker's host mapping elsewhere.
   const net = network.args
   // The model config goes on the CONTAINER (not just per docker-exec), so the agent web door
@@ -180,14 +180,17 @@ async function startBackend () {
 async function startHostSigner (socketDir) {
   try { fs.mkdirSync(HOST_GNUPG, { recursive: true, mode: 0o700 }) } catch {}
   try { fs.mkdirSync(HOST_GNUPG_SEAT, { recursive: true, mode: 0o700 }) } catch {}  // the seat's key, its own keyring
-  const socketPath = signWiring.hostSocketPath(socketDir)
+  const transport = signWiring.signTransport(process.platform)
   // The approval window deadline is shorter than the house's freshness window (OperationAuthorizer = 120s), with
   // margin, so a slow approval refuses CLEANLY rather than signing into a dead zone that the house rejects as expired
   // AFTER the person said yes (0611 review). The decision is also persisted — console.log alone is unread in a packaged app.
   const logFile = path.join(app.getPath('userData'), 'host-signer.log')
   const approve = makeApprover({ app, BrowserWindow, ipcMain, root: __dirname, parent: win, logFile })
   try { if (signServer) signServer.close() } catch {}
-  signServer = hostSigner.serve({ socketPath, gnupgHome: HOST_GNUPG, approve })
+  const serveOpts = transport === 'tcp'
+    ? { transport: 'tcp', endpointPath: signWiring.hostEndpointPath(socketDir), gnupgHome: HOST_GNUPG, approve }
+    : { transport: 'unix', socketPath: signWiring.hostSocketPath(socketDir), gnupgHome: HOST_GNUPG, approve }
+  signServer = hostSigner.serve(serveOpts)
   await new Promise((resolve) => { try { signServer.once('listening', resolve); signServer.once('error', resolve) } catch { resolve() } })
 }
 // Whether the house serves its panel yet: a fresh house has none until `capabilities:enable milpa/admin` (404).

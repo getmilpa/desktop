@@ -77,7 +77,7 @@ function house (options = {}) {
         return { once: (event, fn) => { if (event === 'listening') fn() }, close () {} }
       } }
       if (name === './host-approve.js') return { makeApprover: () => () => {} }
-      if (name === './sign-wiring.js') return { hostSocketPath: () => '/isolated-test/socket', containerSignArgs: () => [], provisionPublicKeyring: () => ({ secret: 0 }) }
+      if (name === './sign-wiring.js') return { hostSocketPath: () => '/isolated-test/socket', hostEndpointPath: () => '/isolated-test/endpoint.json', signTransport: (p) => p === 'linux' ? 'unix' : 'tcp', containerSignArgs: () => [], provisionPublicKeyring: () => ({ secret: 0 }) }
       if (name === './security-key/desk.js') return { attach () {} }
       return require(name.startsWith('./') ? path.join(ROOT, name) : name)
     }
